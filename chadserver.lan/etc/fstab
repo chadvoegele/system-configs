@@ -51,3 +51,6 @@ UUID=399d26e7-061b-4a5b-b0f1-3d52794733e6 /mnt/Dclaws	ext4      	rw,relatime	0 2
 
 # /dev/mapper/dockergroup-Dgitlab
 UUID=5b9611a4-8e16-4625-8553-6d2d5ef41e24	/mnt/Dgitlab	ext4      	rw,relatime	0 2
+
+# /dev/mapper/dockergroup-Dvaultwarden
+UUID=106c30ec-93db-4cd9-9a66-f3a4e1e47348	/mnt/Dvaultwarden	ext4      	rw,relatime	0 2
