@@ -1,9 +1,11 @@
 #!/bin/bash
 set -e
+set +x  # Keep WireGuard keys out of shell traces.
 shopt -s nullglob
 
 declare -r myname='config_deploy'
 declare -r wireguard_public_key_prefix='PUBLIC_KEY_'
+declare -r wireguard_preshared_key_prefix='PRESHARED_KEY_'
 
 if [[ -z ${HOSTNAME} ]]
 then
@@ -11,9 +13,9 @@ then
   exit 1
 fi
 
-replace_wireguard_public_keys() {
+replace_wireguard_keys() {
   local FILE="$1"
-  local KEY_FILE PEER_HOST PUBLIC_KEY PUBLIC_KEY_TOKEN
+  local KEY_FILE PEER_HOST PUBLIC_KEY PUBLIC_KEY_TOKEN PSK PSK_TOKEN
 
   for KEY_FILE in *.lan/etc/wireguard/wg0.public.key
   do
@@ -29,7 +31,7 @@ replace_wireguard_public_keys() {
         return 1
       fi
       echo "Replacing ${PUBLIC_KEY_TOKEN} in ${FILE}"
-      sed -i "s|^PublicKey = ${PUBLIC_KEY_TOKEN}$|PublicKey = ${PUBLIC_KEY}|" "${FILE}"
+      sed -i -f - "${FILE}" <<< "s|^PublicKey = ${PUBLIC_KEY_TOKEN}$|PublicKey = ${PUBLIC_KEY}|" || return 1
     fi
   done
 
@@ -38,13 +40,34 @@ replace_wireguard_public_keys() {
     echo "Missing WireGuard public key for ${FILE}" >&2
     return 1
   fi
+
+  for KEY_FILE in *.lan/etc/wireguard/wg0.preshared.key
+  do
+    PEER_HOST=${KEY_FILE%%/*}
+    PSK_TOKEN=${wireguard_preshared_key_prefix}${PEER_HOST}
+    grep -qxF "PresharedKey = ${PSK_TOKEN}" "${FILE}" || continue
+    PSK=$(<"${KEY_FILE}") || return 1
+    if [[ ! ${PSK} =~ ^[A-Za-z0-9+/]{43}=$ ]]
+    then
+      echo "Invalid WireGuard preshared key in ${KEY_FILE}" >&2
+      return 1
+    fi
+    echo "Replacing ${PSK_TOKEN} in ${FILE}"
+    sed -i -f - "${FILE}" <<< "s|^PresharedKey = ${PSK_TOKEN}$|PresharedKey = ${PSK}|" || return 1
+  done
+
+  if grep -q "${wireguard_preshared_key_prefix}" "${FILE}"
+  then
+    echo "Missing WireGuard preshared key for ${FILE}" >&2
+    return 1
+  fi
 }
 
-redact_wireguard_public_keys() {
+redact_wireguard_keys() {
   local FILE="$1"
-  local KEY_FILE PEER_HOST PUBLIC_KEY PUBLIC_KEY_TOKEN
+  local KEY_FILE PEER_HOST PUBLIC_KEY PUBLIC_KEY_TOKEN PSK PSK_TOKEN
 
-  if grep -Eq '^[[:space:]]*PrivateKey[[:space:]]*=' "${FILE}"
+  if grep -Eiq '^[[:space:]]*PrivateKey[[:space:]]*=' "${FILE}"
   then
     echo "Refusing to copy inline WireGuard private key from ${FILE}" >&2
     return 1
@@ -56,16 +79,39 @@ redact_wireguard_public_keys() {
     PUBLIC_KEY=$(<"${KEY_FILE}")
     PUBLIC_KEY_TOKEN=${wireguard_public_key_prefix}${PEER_HOST}
 
-    if [[ ${PUBLIC_KEY} =~ ^[A-Za-z0-9+/]{43}=$ ]] && grep -qF "PublicKey = ${PUBLIC_KEY}" "${FILE}"
+    if [[ ${PUBLIC_KEY} =~ ^[A-Za-z0-9+/]{43}=$ ]] && grep -qxF -f - "${FILE}" <<< "PublicKey = ${PUBLIC_KEY}"
     then
       echo "Redacting WireGuard public key for ${PEER_HOST} in ${FILE}"
-      sed -i "s|^PublicKey = ${PUBLIC_KEY}$|PublicKey = ${PUBLIC_KEY_TOKEN}|" "${FILE}"
+      sed -i -f - "${FILE}" <<< "s|^PublicKey = ${PUBLIC_KEY}$|PublicKey = ${PUBLIC_KEY_TOKEN}|" || return 1
     fi
   done
 
   if grep '^PublicKey = ' "${FILE}" | grep -qv "^PublicKey = ${wireguard_public_key_prefix}"
   then
     echo "Missing WireGuard public key for ${FILE}" >&2
+    return 1
+  fi
+
+  for KEY_FILE in *.lan/etc/wireguard/wg0.preshared.key
+  do
+    PEER_HOST=${KEY_FILE%%/*}
+    PSK_TOKEN=${wireguard_preshared_key_prefix}${PEER_HOST}
+    PSK=$(<"${KEY_FILE}") || return 1
+    [[ ${PSK} =~ ^[A-Za-z0-9+/]{43}=$ ]] || continue
+    grep -qxF -f - "${FILE}" <<< "PresharedKey = ${PSK}" || continue
+    echo "Redacting WireGuard preshared key for ${PEER_HOST} in ${FILE}"
+    sed -i -f - "${FILE}" <<< "s|^PresharedKey = ${PSK}$|PresharedKey = ${PSK_TOKEN}|" || return 1
+  done
+
+  if tr -d '[:blank:]' < "${FILE}" | grep -i '^PresharedKey=' | grep -qv "^PresharedKey=${wireguard_preshared_key_prefix}"
+  then
+    echo "Unmatched WireGuard preshared key for ${FILE}" >&2
+    return 1
+  fi
+
+  if grep -Eq '[A-Za-z0-9+/]{43}=' "${FILE}" || [[ $? != 1 ]]
+  then
+    echo "Cannot verify WireGuard key redaction in ${FILE}" >&2
     return 1
   fi
 }
@@ -89,7 +135,7 @@ deploy() {
 
   while IFS= read -r -d '' FILE
   do
-    if [[ ${FILE} == */etc/wireguard/wg0.public.key ]]
+    if [[ ${FILE} == */etc/wireguard/*.@(public|preshared).key ]]
     then
       continue
     fi
@@ -110,7 +156,7 @@ deploy() {
         TMP_FILE=$(mktemp)
         cp "${FILE_SRC}" "${TMP_FILE}"
 
-        if ! replace_wireguard_public_keys "${TMP_FILE}"
+        if ! replace_wireguard_keys "${TMP_FILE}"
         then
           rm -f "${TMP_FILE}"
           exit 1
@@ -171,7 +217,7 @@ reverse_deploy() {
 
   while IFS= read -r -d '' FILE
   do
-    if [[ ${FILE} == */etc/wireguard/wg0.public.key ]]
+    if [[ ${FILE} == */etc/wireguard/*.@(public|preshared).key ]]
     then
       continue
     fi
@@ -188,7 +234,7 @@ reverse_deploy() {
         TMP_FILE=$(mktemp)
         cp "${FILE_SRC}" "${TMP_FILE}"
 
-        if ! redact_wireguard_public_keys "${TMP_FILE}"
+        if ! redact_wireguard_keys "${TMP_FILE}"
         then
           rm -f "${TMP_FILE}"
           exit 1
@@ -231,7 +277,7 @@ notlost() {
 
   while IFS= read -r -d '' FILE
   do
-    if [[ ${FILE} == */etc/wireguard/wg0.public.key ]]
+    if [[ ${FILE} == */etc/wireguard/*.@(public|preshared).key ]]
     then
       continue
     fi
