@@ -109,7 +109,6 @@ redact_wireguard_keys() {
     return 1
   fi
 
-  # Reject any remaining WireGuard key, including one in a comment.
   if grep -Eq '[A-Za-z0-9+/]{43}=' "${FILE}" || [[ $? != 1 ]]
   then
     echo "Cannot verify WireGuard key redaction in ${FILE}" >&2
