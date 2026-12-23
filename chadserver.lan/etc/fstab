@@ -40,9 +40,6 @@ UUID=a15763df-ed03-4028-9769-312c64e2f446       /mnt/Djournal   ext4            
 /home/chad/txt   /srv/nfs/txt    none	rw,bind   	0 0
 /mnt/Dclaws/Sync/claws /srv/nfs/claws 	none      	rw,bind   	0 0
 
-# /dev/mapper/dockergroup-Dforgejo
-UUID=14f2dcca-f259-4657-96a4-5b9f4ff62d02	/mnt/Dforgejo	ext4      	rw,relatime	0 2
-
 # /dev/mapper/dockergroup-Dauthentik_data
 UUID=896d4475-acd1-4fb4-8d95-05b4fc5111ed	/mnt/Dauthentik_data	ext4      	rw,relatime	0 2
 
